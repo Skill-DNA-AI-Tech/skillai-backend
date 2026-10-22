@@ -88,6 +88,7 @@ from schemas import (
     CareerChangeRequestCreate,
     CareerChangeReviewRequest,
     SubjectChangeRequestCreate,
+    ActiveSubjectRequest,
     SubjectChangeReviewRequest,
     CertificateCreateRequest,
     AdminCertificateIssueRequest,
@@ -2884,6 +2885,16 @@ async def ai_resume_analysis(
 # 16. MULTI-DISCIPLINE INTELLIGENCE & LEARNING HUB
 # ==========================================
 
+TECH_CURRICULUM_SUBJECTS = [
+    {"id": "java", "name": "Java", "description": "Core Java, OOP, collections, exceptions, Spring foundations."},
+    {"id": "data-structures", "name": "Data Structures & Algorithms", "description": "Complexity, arrays, linked lists, trees, graphs, and problem solving."},
+    {"id": "sql", "name": "SQL & Databases", "description": "Queries, joins, transactions, indexing, and relational design."},
+    {"id": "python", "name": "Python", "description": "Python fundamentals, automation, APIs, and data handling."},
+    {"id": "node", "name": "Node.js", "description": "Event-driven services, REST APIs, Express, and asynchronous patterns."},
+    {"id": "web", "name": "Web Development", "description": "HTTP, frontend foundations, accessibility, and full-stack delivery."},
+    {"id": "system-design", "name": "System Design", "description": "Scalability, caching, queues, reliability, and architecture trade-offs."},
+]
+
 DISCIPLINE_CATALOG: Dict[str, Any] = {
     "medical": {
         "domainName": "Medical & Healthcare",
@@ -3051,12 +3062,13 @@ DISCIPLINE_CATALOG: Dict[str, Any] = {
         "description": "Distributed systems, algorithmic complexity, event-driven microservices, and reliable cloud deployments.",
         "roles": ["Full Stack Engineer", "Backend Cloud Systems Engineer", "AI/ML Application Engineer", "DevOps & SRE Specialist"],
         "curriculumTopics": [
+            ("Java Programming & Object-Oriented Design", ["Core Java Syntax", "OOP, Interfaces & Exceptions", "Collections & Generics", "Spring Boot Foundations"]),
             ("Data Structures & Algorithmic Complexity", ["Time/Space Complexity", "Trees & Graphs", "Dynamic Programming"]),
-            ("REST, GraphQL & Event-Driven API Architectures", ["Idempotency", "Pagination & Filtering", "Webhook Resiliency"]),
-            ("Database Systems, Sharding & Query Optimization", ["B-Trees & Indexing", "ACID vs BASE", "NoSQL Aggregations"]),
-            ("Cloud Microservices & Container Orchestration", ["Docker Containerization", "Kubernetes Pods & Services", "CI/CD Pipelines"]),
-            ("System Security, Cryptography & Auth Protocols", ["OAuth2 & OIDC", "JWT Signatures", "Role-Based Access Control"]),
-            ("Distributed Systems Caching & High Availability", ["Cache-Aside Pattern", "Redis Sentinel & Clusters", "Circuit Breakers"]),
+            ("SQL & Relational Database Systems", ["Queries, Joins & Aggregations", "Transactions & Normalization", "Indexes & Query Plans"]),
+            ("Python Programming & Automation", ["Python Fundamentals", "Functions, Modules & Testing", "APIs and Data Handling"]),
+            ("Node.js & Event-Driven Backend APIs", ["Async JavaScript", "Express REST APIs", "Validation, Auth & Error Handling"]),
+            ("Web Development & API Architecture", ["HTTP and Browser Fundamentals", "REST, GraphQL & Pagination", "Frontend Integration"]),
+            ("System Design, Cloud & Reliability", ["Caching and Queues", "Docker and CI/CD", "High Availability and Trade-offs"]),
         ],
         "defaultStrengths": ["Full stack web development", "REST API architecture", "Clean code principles", "Database indexing"],
         "defaultWeaknesses": ["Distributed consensus (Raft/Paxos)", "Zero-downtime database schema migrations", "Advanced cache invalidation strategies"],
@@ -3088,6 +3100,23 @@ def resolve_student_discipline(user: dict, profile: dict = None) -> dict:
         return DISCIPLINE_CATALOG["management"]
     
     return DISCIPLINE_CATALOG["tech"]
+
+@router.put("/learning/active-subject")
+async def set_active_subject(payload: ActiveSubjectRequest, current_user: dict = Depends(get_current_user)):
+    """Switch the learner's focus subject without changing the approved curriculum track."""
+    user = await get_authenticated_user_doc(current_user)
+    profile = await profiles_collection.find_one({"$or": [{"user": user.get("_id")}, {"userId": str(user.get("_id"))}]}) or {}
+    disc = resolve_student_discipline(user, profile)
+    allowed = {item["name"] for item in TECH_CURRICULUM_SUBJECTS} if disc is DISCIPLINE_CATALOG["tech"] else set()
+    if payload.subject not in allowed:
+        raise HTTPException(status_code=400, detail="Choose a subject from your assigned curriculum.")
+    updated = await profiles_collection.find_one_and_update(
+        {"$or": [{"user": user.get("_id")}, {"userId": str(user.get("_id"))}]},
+        {"$set": {"activeSubject": payload.subject, "updatedAt": datetime.utcnow()}},
+        upsert=True,
+        return_document=True,
+    )
+    return {"activeSubject": payload.subject, "profile": serialize_doc(updated)}
 
 @router.get("/learning/active-curriculum")
 async def get_active_curriculum(current_user: dict = Depends(get_current_user)):
@@ -3165,6 +3194,7 @@ async def get_active_curriculum(current_user: dict = Depends(get_current_user)):
         }
         for idx in range(0, total_topics, 2)
     ]
+    active_subject = (profile.get("activeSubject") or TECH_CURRICULUM_SUBJECTS[0]["name"]) if disc is DISCIPLINE_CATALOG["tech"] else None
 
     return {
         "success": True,
@@ -3172,6 +3202,8 @@ async def get_active_curriculum(current_user: dict = Depends(get_current_user)):
         "domain": disc["domainName"],
         "discipline": disc["domainName"],
         "description": disc["description"],
+        "subjects": TECH_CURRICULUM_SUBJECTS if disc is DISCIPLINE_CATALOG["tech"] else [],
+        "activeSubject": active_subject,
         "topics": topics_progress,
         "modules": modules,
         "totalTopics": total_topics,
@@ -4557,7 +4589,7 @@ async def review_career_change_request(
         }}
     )
 
-    # If approved, update student's profile and user records with new career
+    # If approved, apply the correct governed transition.
     if status_val == "APPROVED" and req.get("toRole"):
         target_role = req["toRole"]
         student_id = req.get("userId") or req.get("student")
@@ -4565,15 +4597,12 @@ async def review_career_change_request(
             s_query = {"user": student_id}
             if ObjectId.is_valid(str(student_id)):
                 s_query = {"$or": [{"user": ObjectId(student_id)}, {"user": str(student_id)}, {"userId": str(student_id)}]}
-            await profiles_collection.update_one(
-                s_query,
-                {"$set": {"career": target_role, "domain": target_role, "updatedAt": datetime.utcnow()}}
-            )
-            u_id_query = {"_id": ObjectId(student_id)} if ObjectId.is_valid(str(student_id)) else {"_id": student_id}
-            await users_collection.update_one(
-                u_id_query,
-                {"$set": {"careerDomain": target_role, "targetRole": target_role}}
-            )
+            if req.get("requestType") == "SUBJECT_CHANGE":
+                await profiles_collection.update_one(s_query, {"$set": {"activeSubject": target_role, "updatedAt": datetime.utcnow()}})
+            else:
+                await profiles_collection.update_one(s_query, {"$set": {"career": target_role, "domain": target_role, "updatedAt": datetime.utcnow()}})
+                u_id_query = {"_id": ObjectId(student_id)} if ObjectId.is_valid(str(student_id)) else {"_id": student_id}
+                await users_collection.update_one(u_id_query, {"$set": {"careerDomain": target_role, "targetRole": target_role}})
 
     return {"status": "success", "message": f"Career change request {status_val.lower()}"}
 

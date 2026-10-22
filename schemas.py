@@ -294,6 +294,9 @@ class SubjectChangeRequestCreate(BaseModel):
     targetSubject: str = Field(..., min_length=2, max_length=120)
     reason: str = Field(..., min_length=12, max_length=2000)
 
+class ActiveSubjectRequest(BaseModel):
+    subject: str = Field(..., min_length=2, max_length=120)
+
 class SubjectChangeReviewRequest(CareerChangeReviewRequest):
     pass
 
