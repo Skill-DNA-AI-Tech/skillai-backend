@@ -208,7 +208,10 @@ class LearningContentRequest(BaseModel):
     topic: str = Field(..., description="Topic name to generate AI learning module")
 
 class LearningChatbotRequest(BaseModel):
-    message: str = Field(..., description="Student query to AI learning coach")
+    message: str = Field(..., min_length=3, max_length=4000, description="Student query to AI learning coach")
+    topic: Optional[str] = Field(None, description="Currently selected learning topic")
+    domain: Optional[str] = Field(None, description="Learner domain")
+    activeSubject: Optional[str] = Field(None, description="Currently selected focus subject")
 
 # ==========================================
 # 7. MCQ ASSESSMENT SCHEMAS
@@ -468,13 +471,15 @@ class BulkUserActionRequest(BaseModel):
 
 class AINotesGenerateRequest(BaseModel):
     topic: Optional[str] = None
+    subtopic: Optional[str] = None
+    activeSubject: Optional[str] = None
     domain: Optional[str] = None
     discipline: Optional[str] = None
     detail_level: Optional[str] = "comprehensive"
     sourceText: Optional[str] = None
     level: Optional[str] = "Intermediate"
     language: Optional[str] = "en"
-    curriculumVersion: Optional[str] = "v1"
+    curriculumVersion: Optional[str] = "v2"
 
 class StudentNoteSaveRequest(BaseModel):
     topic: str

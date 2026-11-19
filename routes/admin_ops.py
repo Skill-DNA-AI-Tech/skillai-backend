@@ -3292,20 +3292,66 @@ async def request_learning_content(
 @router.post("/learning/chatbot/message")
 async def learning_chatbot_message(
     payload: LearningChatbotRequest,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user),
 ):
-    """Interactive AI tutor chatbot for students studying curricula (Authenticated user)."""
+    """Answer a student's learning question with the configured AI tutor."""
     user = await get_authenticated_user_doc(current_user)
     profile = await profiles_collection.find_one({"user": user.get("_id")}) or {}
+    memory = await career_twin_memories_collection.find_one({"userId": user.get("_id")}) or await career_twin_memories_collection.find_one({"user": user.get("_id")}) or {}
     disc = resolve_student_discipline(user, profile)
-    message = payload.message
+    groq_key = getattr(settings, "groq_api_key", None) or os.getenv("GROQ_API_KEY")
+    if not groq_key:
+        raise HTTPException(status_code=503, detail="Learning AI is temporarily unavailable: GROQ_API_KEY is not configured.")
 
-    reply = f"Excellent inquiry regarding '{message}' in {disc['domainName']}. A strong approach begins with analyzing core constraints, applying established domain methodologies, and rigorously verifying the outcome against edge cases. Would you like a targeted practice quiz on this concept?"
-
-    return {
-        "reply": reply,
-        "timestamp": datetime.utcnow().isoformat()
+    topic = (payload.topic or "").strip() or (disc.get("curriculumTopics") or [["Core competency"]])[0][0]
+    domain = (payload.domain or disc.get("domainName") or "").strip()
+    active_subject = (payload.activeSubject or profile.get("activeSubject") or topic).strip()
+    learner_level = str(profile.get("skillLevel") or "beginner-to-intermediate")
+    gaps = profile.get("skillGaps") or profile.get("weaknesses") or memory.get("weaknesses") or []
+    context = {
+        "studentName": user.get("name"),
+        "domain": domain,
+        "careerGoal": profile.get("careerGoal") or profile.get("targetRole") or disc.get("defaultCareer"),
+        "focusSubject": active_subject,
+        "topic": topic,
+        "level": learner_level,
+        "skillGaps": gaps[:8] if isinstance(gaps, list) else str(gaps),
     }
+    prompt = f"""You are SkillDNA AI's patient personal learning tutor. Answer the student's question directly and teach, do not give a generic motivational reply.
+
+Student context: {json.dumps(context, default=str)}
+Student question: {payload.message.strip()}
+
+Use original wording and do not copy source material. Start with a plain-language answer. Then, when useful, structure the response with these clearly labeled parts: Why it works, a concrete real-world example, a small worked example or code/pseudocode if relevant, what changes under important conditions or edge cases, common mistake, and one short practice question with its answer. Move from the prerequisite idea to the advanced implication. If the question is ambiguous, state the assumption and ask one focused clarification at the end. Stay within the student's domain; never invent personal progress, scores, citations, or completed actions. Keep the answer concise enough for chat but genuinely useful (roughly 250–600 words)."""
+    try:
+        import requests
+        response = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
+            json={
+                "model": settings.groq_model,
+                "messages": [
+                    {"role": "system", "content": "You are an accurate, encouraging learning tutor. Return plain text with readable headings; do not return JSON or markdown fences."},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.55,
+                "max_tokens": 1400,
+            },
+            timeout=45,
+        )
+        if response.status_code != 200:
+            logger.error("Learning assistant provider failed: %s", response.text[:500])
+            raise HTTPException(status_code=502, detail="Learning AI could not answer right now. Please try again shortly.")
+        reply = response.json().get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+        if len(reply) < 40:
+            raise HTTPException(status_code=502, detail="Learning AI returned an incomplete answer. Please try again.")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Learning assistant request failed: %s", exc)
+        raise HTTPException(status_code=502, detail="Learning AI could not answer right now. Please try again shortly.")
+
+    return {"reply": reply, "topic": topic, "activeSubject": active_subject, "timestamp": datetime.utcnow().isoformat()}
 
 # ==========================================
 # 17. MCQ & ASSESSMENTS SUITE (WITH SKILL DNA UPDATE)
@@ -3502,6 +3548,8 @@ async def generate_ai_study_notes(
     topic = (payload.topic or "").strip()
     domain = (payload.domain or disc.get("domainName") or "").strip()
     level = (payload.level or profile.get("skillLevel") or "Intermediate").strip()
+    active_subject = (payload.activeSubject or profile.get("activeSubject") or topic).strip()
+    subtopic = (payload.subtopic or "").strip()
     if not topic:
         topic = (disc.get("curriculumTopics") or [["Core competency"]])[0][0]
     source = (payload.sourceText or "").strip()
@@ -3545,6 +3593,8 @@ async def generate_ai_study_notes(
 
     context = {
         "field": profile.get("field") or domain,
+        "focusSubject": active_subject,
+        "requestedSubtopic": subtopic or "all subtopics in this topic",
         "careerGoal": profile.get("careerGoal"),
         "targetRole": target_role,
         "level": level,
@@ -3557,7 +3607,9 @@ async def generate_ai_study_notes(
     prompt = f"""You are SkillDNA AI's senior instructional designer and subject-matter educator. Produce an original, deeply explained learning chapter for one student. Do not produce generic motivational text, a shallow summary, or a reusable template. Infer the best prerequisites, subtopics, sequence, and difficulty from the learner context, target role, skill gaps, and curriculum.
 
 Learner context JSON: {json.dumps(context, default=str)}
+Requested focus subject: {active_subject}
 Requested topic: {topic}
+Requested subtopic coverage: {subtopic or 'cover every listed subtopic'}
 Domain: {domain}
 Requested level: {level}
 Optional learner source text: {source or '(none)'}
@@ -3566,9 +3618,9 @@ Return ONLY valid JSON with exactly these keys:
 summary (string), detailedNotes (string with Markdown-style headings), keyPoints (array of strings), quickRevision (array of strings), questions (array of objects with question and answer), flashcards (array of objects with front and back), quiz (array of objects with id, question, options, correctAnswer integer, explanation), objectives (array), prerequisites (array), subtopics (array of strings), difficulty (string), sequenceRationale (string), examples (array of objects with title, context, explanation), realWorldCases (array of objects with case, decision, lesson), practicalApplications (array of strings), commonMistakes (array of objects with mistake and correction), assessmentRubric (array of strings).
 
 Depth and teaching requirements:
-- detailedNotes must be a coherent 1,800–2,600 word chapter. Use clear headings, short paragraphs, numbered steps, and bullet lists. Define every important term in plain language before using it, explain cause-and-effect and why each technique works, then build from prerequisite to advanced application.
-- Include at least 6 domain-specific examples, at least 4 original real-world-style cases, at least 5 practical applications or project tasks, at least 5 common mistakes with corrections, at least 8 key points, at least 8 revision items, at least 6 questions with model answers, at least 8 flashcards, and at least 8 quiz questions. Make examples concrete for the learner's field and target role, not generic placeholders.
-- Compare relevant alternatives or approaches, explain trade-offs, and state when each is appropriate. Include an assessment rubric with observable criteria and a small practice sequence.
+- detailedNotes must be a coherent 2,200–3,200 word chapter. Organize it as a navigable lesson: prerequisites, beginner foundations, each requested subtopic in order, intermediate application, advanced patterns, conditions and edge cases, comparison/trade-offs, and a final practical checklist. Use clear headings, short paragraphs, numbered steps, and bullet lists. Define every important term in plain language before using it, explain cause-and-effect and why each technique works, then build from prerequisite to advanced application.
+- For every requested subtopic, include its purpose, a plain-language explanation, one concrete domain example, one condition or edge case, one common mistake, and one short check-for-understanding question. Include at least 8 domain-specific examples, at least 5 original real-world-style cases, at least 6 practical applications or project tasks, at least 6 common mistakes with corrections, at least 10 key points, at least 10 revision items, at least 8 questions with model answers, at least 10 flashcards, and at least 10 quiz questions. Make examples concrete for the learner's field and target role, not generic placeholders.
+- Compare relevant alternatives or approaches, explain trade-offs, and state when each is appropriate. Include an assessment rubric with observable criteria, progressive practice from easy to advanced, and conditions that tell a learner when to use or avoid each approach.
 - Use warm, easy-to-follow language while retaining correct domain terminology. When technical, include concise pseudocode or code only when it helps the requested domain.
 - Write entirely original instructional wording. Do not copy or closely imitate books, articles, courses, documentation, copyrighted examples, lyrics, or other source-specific text. Do not include quotations, fabricated citations, unverifiable claims, credentials, or facts presented as verified. Explain established concepts in your own words and label illustrative cases as examples."""
 
@@ -3581,7 +3633,7 @@ Depth and teaching requirements:
                 "model": settings.groq_model,
                 "messages": [{"role": "system", "content": "Return only valid JSON. Do not include markdown fences."}, {"role": "user", "content": prompt}],
                 "temperature": 0.65,
-                "max_tokens": 7000,
+                "max_tokens": 9000,
                 "response_format": {"type": "json_object"},
             },
             timeout=45,
@@ -3606,13 +3658,13 @@ Depth and teaching requirements:
     ]
     missing = [key for key in required if not generated.get(key)]
     minimums = {
-        "summary": 250, "detailedNotes": 900, "sequenceRationale": 120,
+        "summary": 250, "detailedNotes": 1600, "sequenceRationale": 120,
     }
     too_short = [key for key, minimum in minimums.items() if not isinstance(generated.get(key), str) or len(generated[key].strip()) < minimum]
     list_minimums = {
-        "keyPoints": 8, "quickRevision": 8, "questions": 6, "flashcards": 8, "quiz": 8,
-        "objectives": 4, "prerequisites": 3, "subtopics": 4, "examples": 6, "realWorldCases": 4,
-        "practicalApplications": 5, "commonMistakes": 5, "assessmentRubric": 4,
+        "keyPoints": 10, "quickRevision": 10, "questions": 8, "flashcards": 10, "quiz": 10,
+        "objectives": 4, "prerequisites": 3, "subtopics": 4, "examples": 8, "realWorldCases": 5,
+        "practicalApplications": 6, "commonMistakes": 6, "assessmentRubric": 4,
     }
     insufficient = [key for key, minimum in list_minimums.items() if not isinstance(generated.get(key), list) or len(generated[key]) < minimum]
     invalid = missing + [f"{key} (too short)" for key in too_short] + [f"{key} (needs at least {list_minimums[key]} items)" for key in insufficient]
@@ -3621,6 +3673,8 @@ Depth and teaching requirements:
         raise HTTPException(status_code=502, detail=f"AI notes response did not meet the required educational depth: {', '.join(invalid)}")
     generated["topic"] = topic
     generated["domain"] = domain
+    generated["activeSubject"] = active_subject
+    generated["subtopic"] = subtopic or "General"
     generated["level"] = level
     generated["status"] = "success"
     generated["success"] = True
@@ -3646,7 +3700,8 @@ Depth and teaching requirements:
         "noteKind": "shared_ai",
         "domain": domain,
         "topic": topic,
-        "subtopic": "General",
+        "activeSubject": active_subject,
+        "subtopic": subtopic or "General",
         "level": level,
         "language": language,
         "curriculumVersion": curriculum_version,
