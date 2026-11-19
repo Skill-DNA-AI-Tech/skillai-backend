@@ -2885,6 +2885,17 @@ async def ai_resume_analysis(
 # 16. MULTI-DISCIPLINE INTELLIGENCE & LEARNING HUB
 # ==========================================
 
+PYTHON_CURRICULUM_TOPICS = [
+    ("Python Foundations & Problem Solving", ["Syntax, variables, and types", "Operators, input, and output", "Readable problem-solving workflow"]),
+    ("Python Control Flow & Collections", ["Conditions and loops", "Lists, tuples, sets, and dictionaries", "Comprehensions and choosing a collection"]),
+    ("Python Functions & Modules", ["Parameters, return values, and scope", "Modules, packages, and imports", "Reusable design and documentation"]),
+    ("Python Object-Oriented Programming", ["Classes and objects", "Inheritance, composition, and protocols", "When object-oriented design helps"]),
+    ("Python Errors, Testing & Debugging", ["Exceptions and defensive conditions", "Unit tests and testable code", "Debugging a failing program"]),
+    ("Python Files, Data & APIs", ["Files, JSON, and CSV", "HTTP APIs and request validation", "Data transformation pipelines"]),
+    ("Python Automation & Practical Projects", ["Command-line automation", "Web and office workflow automation", "Building a safe automation project"]),
+    ("Advanced Python: Async, Performance & Production", ["Iterators, generators, and decorators", "Async I/O and concurrency choices", "Packaging, observability, and deployment"]),
+]
+
 TECH_CURRICULUM_SUBJECTS = [
     {"id": "java", "name": "Java", "description": "Core Java, OOP, collections, exceptions, Spring foundations."},
     {"id": "data-structures", "name": "Data Structures & Algorithms", "description": "Complexity, arrays, linked lists, trees, graphs, and problem solving."},
@@ -3079,6 +3090,17 @@ DISCIPLINE_CATALOG: Dict[str, Any] = {
     }
 }
 
+
+def curriculum_for_active_subject(disc: dict, active_subject: Optional[str]) -> list:
+    """Return only the selected subject's path; keep every learner on a coherent sequence."""
+    if disc is not DISCIPLINE_CATALOG["tech"]:
+        return disc["curriculumTopics"]
+    subject = (active_subject or "").strip().lower()
+    if "python" in subject:
+        return PYTHON_CURRICULUM_TOPICS
+    matches = [item for item in disc["curriculumTopics"] if item[0].split(" &")[0].lower() in subject or subject in item[0].lower()]
+    return matches or disc["curriculumTopics"]
+
 def resolve_student_discipline(user: dict, profile: dict = None) -> dict:
     text_to_scan = f"{user.get('careerDomain', '')} {user.get('branch', '')} {user.get('degree', '')} {(profile or {}).get('careerDomain', '')} {(profile or {}).get('branch', '')} {(profile or {}).get('domain', '')} {(profile or {}).get('targetRole', '')}".lower()
     
@@ -3126,7 +3148,8 @@ async def get_active_curriculum(current_user: dict = Depends(get_current_user)):
     profile = await profiles_collection.find_one({"user": u_id}) or {}
     
     disc = resolve_student_discipline(user, profile)
-    curriculum_topics = disc["curriculumTopics"]
+    active_subject = (profile.get("activeSubject") or TECH_CURRICULUM_SUBJECTS[0]["name"]) if disc is DISCIPLINE_CATALOG["tech"] else None
+    curriculum_topics = curriculum_for_active_subject(disc, active_subject)
     
     # Retrieve student's completed assessments and question answers to determine topic mastery
     student_assessments = await assessments_collection.find({"userId": u_id}).to_list(100)
@@ -3194,8 +3217,6 @@ async def get_active_curriculum(current_user: dict = Depends(get_current_user)):
         }
         for idx in range(0, total_topics, 2)
     ]
-    active_subject = (profile.get("activeSubject") or TECH_CURRICULUM_SUBJECTS[0]["name"]) if disc is DISCIPLINE_CATALOG["tech"] else None
-
     return {
         "success": True,
         "career": disc["defaultCareer"],
@@ -3602,7 +3623,7 @@ async def generate_ai_study_notes(
         "strengths": strengths,
         "skillDNA": skill_dna,
         "careerTwin": {k: memory.get(k) for k in ("overallScore", "technicalScore", "communicationScore", "weaknesses", "strengths") if memory.get(k) is not None},
-        "curriculumTopics": disc.get("curriculumTopics", []),
+        "curriculumTopics": curriculum_for_active_subject(disc, active_subject),
     }
     prompt = f"""You are SkillDNA AI's senior instructional designer and subject-matter educator. Produce an original, deeply explained learning chapter for one student. Do not produce generic motivational text, a shallow summary, or a reusable template. Infer the best prerequisites, subtopics, sequence, and difficulty from the learner context, target role, skill gaps, and curriculum.
 
