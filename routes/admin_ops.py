@@ -3575,7 +3575,7 @@ async def generate_ai_study_notes(
         topic = (disc.get("curriculumTopics") or [["Core competency"]])[0][0]
     source = (payload.sourceText or "").strip()
     language = (payload.language or "en").strip().lower()
-    curriculum_version = (payload.curriculumVersion or "v1").strip()
+    curriculum_version = (payload.curriculumVersion or "v3").strip()
     canonical_key = canonical_note_key(domain, topic, "General", language, curriculum_version)
 
     existing_shared = await topic_notes_collection.find_one({"canonicalKey": canonical_key, "status": "Published"})
@@ -3636,13 +3636,13 @@ Requested level: {level}
 Optional learner source text: {source or '(none)'}
 
 Return ONLY valid JSON with exactly these keys:
-summary (string), detailedNotes (string with Markdown-style headings), keyPoints (array of strings), quickRevision (array of strings), questions (array of objects with question and answer), flashcards (array of objects with front and back), quiz (array of objects with id, question, options, correctAnswer integer, explanation), objectives (array), prerequisites (array), subtopics (array of strings), difficulty (string), sequenceRationale (string), examples (array of objects with title, context, explanation), realWorldCases (array of objects with case, decision, lesson), practicalApplications (array of strings), commonMistakes (array of objects with mistake and correction), assessmentRubric (array of strings).
+summary (string), detailedNotes (string with Markdown-style headings), keyPoints (array of strings), quickRevision (array of strings), questions (array of objects with question and answer), flashcards (array of objects with front and back), quiz (array of objects with id, question, options, correctAnswer integer, explanation), objectives (array), prerequisites (array), subtopics (array of strings), topicSections (array of objects with title, level, explanation, examples, conditions, commonMistakes, practiceQuestion, practiceAnswer), difficulty (string), sequenceRationale (string), examples (array of objects with title, context, explanation), realWorldCases (array of objects with case, decision, lesson), practicalApplications (array of strings), commonMistakes (array of objects with mistake and correction), assessmentRubric (array of strings).
 
 Depth and teaching requirements:
 - detailedNotes must be a coherent 2,200–3,200 word chapter. Organize it as a navigable lesson: prerequisites, beginner foundations, each requested subtopic in order, intermediate application, advanced patterns, conditions and edge cases, comparison/trade-offs, and a final practical checklist. Use clear headings, short paragraphs, numbered steps, and bullet lists. Define every important term in plain language before using it, explain cause-and-effect and why each technique works, then build from prerequisite to advanced application.
-- For every requested subtopic, include its purpose, a plain-language explanation, one concrete domain example, one condition or edge case, one common mistake, and one short check-for-understanding question. Include at least 8 domain-specific examples, at least 5 original real-world-style cases, at least 6 practical applications or project tasks, at least 6 common mistakes with corrections, at least 10 key points, at least 10 revision items, at least 8 questions with model answers, at least 10 flashcards, and at least 10 quiz questions. Make examples concrete for the learner's field and target role, not generic placeholders.
+- topicSections must contain one clearly titled unit for every requested subtopic, ordered from beginner to advanced. Each unit must include a plain-language explanation, purpose, at least one concrete example, a condition or edge case, a common mistake with correction, and a short practice question with its answer. Include at least 4 topicSections. Include at least 8 domain-specific examples, at least 5 original real-world-style cases, at least 6 practical applications or project tasks, at least 6 common mistakes with corrections, at least 10 key points, at least 10 revision items, at least 8 questions with model answers, at least 10 flashcards, and at least 10 quiz questions. Make examples concrete for the learner's field and target role, not generic placeholders.
 - Compare relevant alternatives or approaches, explain trade-offs, and state when each is appropriate. Include an assessment rubric with observable criteria, progressive practice from easy to advanced, and conditions that tell a learner when to use or avoid each approach.
-- Use warm, easy-to-follow language while retaining correct domain terminology. When technical, include concise pseudocode or code only when it helps the requested domain.
+- Use warm, easy-to-follow language like a careful human instructor. Use short sections, practical steps, tables only when they improve understanding, and concise pseudocode or code only when it helps the requested domain. The structure may resemble a good study reference, but all wording, examples, questions, and explanations must be newly written.
 - Write entirely original instructional wording. Do not copy or closely imitate books, articles, courses, documentation, copyrighted examples, lyrics, or other source-specific text. Do not include quotations, fabricated citations, unverifiable claims, credentials, or facts presented as verified. Explain established concepts in your own words and label illustrative cases as examples."""
 
     try:
@@ -3674,7 +3674,7 @@ Depth and teaching requirements:
 
     required = [
         "summary", "detailedNotes", "keyPoints", "quickRevision", "questions", "flashcards", "quiz",
-        "objectives", "prerequisites", "subtopics", "sequenceRationale", "examples", "realWorldCases",
+        "objectives", "prerequisites", "subtopics", "topicSections", "sequenceRationale", "examples", "realWorldCases",
         "practicalApplications", "commonMistakes", "assessmentRubric",
     ]
     missing = [key for key in required if not generated.get(key)]
@@ -3685,7 +3685,7 @@ Depth and teaching requirements:
     list_minimums = {
         "keyPoints": 10, "quickRevision": 10, "questions": 8, "flashcards": 10, "quiz": 10,
         "objectives": 4, "prerequisites": 3, "subtopics": 4, "examples": 8, "realWorldCases": 5,
-        "practicalApplications": 6, "commonMistakes": 6, "assessmentRubric": 4,
+        "topicSections": 4, "practicalApplications": 6, "commonMistakes": 6, "assessmentRubric": 4,
     }
     insufficient = [key for key, minimum in list_minimums.items() if not isinstance(generated.get(key), list) or len(generated[key]) < minimum]
     invalid = missing + [f"{key} (too short)" for key in too_short] + [f"{key} (needs at least {list_minimums[key]} items)" for key in insufficient]
@@ -3709,6 +3709,7 @@ Depth and teaching requirements:
         "flashcards": generated["flashcards"],
         "quiz": generated["quiz"],
         "subtopics": generated.get("subtopics", []),
+        "topicSections": generated.get("topicSections", []),
         "examples": generated.get("examples", []),
         "realWorldCases": generated.get("realWorldCases", []),
         "practicalApplications": generated.get("practicalApplications", []),
@@ -3774,6 +3775,7 @@ async def save_student_study_note(
     questions_val = shared_note.get("questions") or []
     flashcards_val = shared_note.get("flashcards") or []
     quiz_val = shared_note.get("quiz") or []
+    topic_sections_val = shared_note.get("topicSections") or []
 
     doc = {
         "userId": u_id,
@@ -3789,6 +3791,7 @@ async def save_student_study_note(
         "questions": questions_val,
         "flashcards": flashcards_val,
         "quiz": quiz_val,
+        "topicSections": topic_sections_val,
         "createdAt": datetime.utcnow(),
         "updatedAt": datetime.utcnow()
     }

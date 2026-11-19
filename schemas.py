@@ -479,7 +479,7 @@ class AINotesGenerateRequest(BaseModel):
     sourceText: Optional[str] = None
     level: Optional[str] = "Intermediate"
     language: Optional[str] = "en"
-    curriculumVersion: Optional[str] = "v2"
+    curriculumVersion: Optional[str] = "v3"
 
 class StudentNoteSaveRequest(BaseModel):
     topic: str
