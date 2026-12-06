@@ -132,6 +132,16 @@ async def submit_answers(lesson_id: str, payload: AcademyAnswerSubmission, curre
     return {"answer_id": str(result.inserted_id), "status": "SUBMITTED"}
 
 
+@router.get("/assignments")
+async def my_assignments(current_user: dict = Depends(get_current_user)):
+    """Return published assignments only for the student's active courses."""
+    enrollments = await academy_enrollments_collection.find({"student_id": sid(current_user), "status": "ACTIVE"}).to_list(100)
+    course_ids = [item.get("course_id") for item in enrollments if item.get("course_id")]
+    if not course_ids:
+        return []
+    return clean(await academy_assignments_collection.find({"course_id": {"$in": course_ids}, "status": "PUBLISHED"}).sort("created_at", -1).to_list(200))
+
+
 @router.post("/submissions")
 async def submit_assignment(assignment_id: str, file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
     assignment = await academy_assignments_collection.find_one({"_id": oid(assignment_id), "status": "PUBLISHED"})
