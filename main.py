@@ -15,6 +15,7 @@ from question_batches import run_monthly_batch_job
 from routes.auth import router as student_auth_router
 from routes.admin import router as admin_auth_router
 from routes.admin_ops import router as admin_ops_router
+from routes.academy import router as academy_router
 
 # Configure logging format and level
 logging.basicConfig(
@@ -138,6 +139,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.include_router(student_auth_router, prefix="/api")
 app.include_router(admin_auth_router, prefix="/api")
 app.include_router(admin_ops_router, prefix="/api")
+app.include_router(academy_router, prefix="/api")
 
 # Fallback alias routers for legacy direct root calls (omitted from OpenAPI docs to keep Swagger pristine)
 app.include_router(admin_ops_router, prefix="", include_in_schema=False)

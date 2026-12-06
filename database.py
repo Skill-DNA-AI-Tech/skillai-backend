@@ -76,6 +76,24 @@ question_attempts_collection = db["question_attempts"]
 job_locks_collection = db["job_locks"]
 content_requests_collection = db["contentrequests"]
 pdf_watermark_settings_collection = db["pdf_watermark_settings"]
+academy_courses_collection = db["academy_courses"]
+academy_enrollments_collection = db["academy_enrollments"]
+academy_access_requests_collection = db["academy_access_requests"]
+academy_modules_collection = db["academy_modules"]
+academy_topics_collection = db["academy_topics"]
+academy_subtopics_collection = db["academy_subtopics"]
+academy_learning_points_collection = db["academy_learning_points"]
+academy_roadmaps_collection = db["academy_roadmaps"]
+academy_notes_collection = db["academy_notes"]
+academy_examples_collection = db["academy_examples"]
+academy_questions_collection = db["academy_questions"]
+academy_answers_collection = db["academy_answers"]
+academy_assignments_collection = db["academy_assignments"]
+academy_submissions_collection = db["academy_submissions"]
+academy_evaluations_collection = db["academy_evaluations"]
+academy_student_progress_collection = db["academy_student_progress"]
+academy_content_revisions_collection = db["academy_content_revisions"]
+academy_activity_logs_collection = db["academy_activity_logs"]
 
 
 async def init_db():
@@ -110,6 +128,17 @@ async def init_db():
         await career_gap_analyses_collection.create_index([("userId", 1), ("createdAt", -1)])
         await question_batches_collection.create_index([("curriculumId", 1), ("batchNumber", -1)], unique=True)
         await question_attempts_collection.create_index([("userId", 1), ("batchId", 1), ("createdAt", -1)])
+        await academy_courses_collection.create_index([("status", 1), ("created_at", -1)])
+        await academy_enrollments_collection.create_index([("course_id", 1), ("student_id", 1), ("status", 1)], unique=True)
+        await academy_access_requests_collection.create_index([("course_id", 1), ("student_id", 1), ("status", 1)])
+        await academy_learning_points_collection.create_index([("course_id", 1), ("status", 1), ("module_title", 1), ("topic_title", 1)])
+        await academy_roadmaps_collection.create_index([("course_id", 1), ("status", 1)])
+        await academy_questions_collection.create_index([("learning_point_id", 1), ("status", 1)])
+        await academy_assignments_collection.create_index([("course_id", 1), ("status", 1)])
+        await academy_submissions_collection.create_index([("student_id", 1), ("course_id", 1), ("status", 1)])
+        await academy_student_progress_collection.create_index([("student_id", 1), ("course_id", 1), ("learning_point_id", 1)], unique=True)
+        await academy_content_revisions_collection.create_index([("entity_id", 1), ("created_at", -1)])
+        await academy_activity_logs_collection.create_index([("student_id", 1), ("course_id", 1), ("created_at", -1)])
         logger.info("MongoDB indexes created successfully on unified database: %s", db_name)
 
         from auth_handler import get_password_hash
