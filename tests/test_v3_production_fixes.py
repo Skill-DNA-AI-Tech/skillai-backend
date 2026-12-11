@@ -46,22 +46,35 @@ def test_current_user_and_refresh_endpoints():
         assert data["role"] == "student"
 
     # 2. Test /api/auth/refresh
-    valid_token = create_access_token({
+    refresh_token = create_access_token({
         "sub": "alex.student@skilldna.ai",
         "email": "alex.student@skilldna.ai",
         "role": "student",
-        "id": "65f1a2b3c4d5e6f7a8b9c0d1"
+        "id": "65f1a2b3c4d5e6f7a8b9c0d1",
+        "token_type": "refresh",
     })
     with patch("database.users_collection.find_one", AsyncMock(return_value=mock_student)):
         refresh_res = client.post(
             "/api/auth/refresh",
-            headers={"Authorization": f"Bearer {valid_token}"},
-            json={"refreshToken": valid_token}
+            headers={"Authorization": f"Bearer {refresh_token}"},
+            json={"refreshToken": refresh_token}
         )
         assert refresh_res.status_code == 200, f"Refresh failed: {refresh_res.text}"
         ref_data = refresh_res.json()
         assert "access_token" in ref_data
         assert ref_data["user"]["email"] == "alex.student@skilldna.ai"
+
+        access_token = create_access_token({
+            "sub": "alex.student@skilldna.ai",
+            "email": "alex.student@skilldna.ai",
+            "role": "student",
+            "id": "65f1a2b3c4d5e6f7a8b9c0d1",
+        })
+        access_res = client.post(
+            "/api/auth/refresh",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        assert access_res.status_code == 401
 
     # Cleanup overrides
     app.dependency_overrides.clear()

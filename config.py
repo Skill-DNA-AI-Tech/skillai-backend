@@ -96,9 +96,16 @@ class Settings(BaseSettings):
     google_client_id: str = Field(
         default_factory=lambda: os.getenv("GOOGLE_CLIENT_ID", "")
     )
-    resend_api_key: str = Field(
-        default_factory=lambda: os.getenv("RESEND_API_KEY", "")
-    )
+    smtp_host: str = Field(default_factory=lambda: os.getenv("SMTP_HOST", ""))
+    smtp_port: int = Field(default_factory=lambda: int(os.getenv("SMTP_PORT", "587")))
+    smtp_username: str = Field(default_factory=lambda: os.getenv("SMTP_USERNAME", ""))
+    smtp_password: str = Field(default_factory=lambda: os.getenv("SMTP_PASSWORD", ""))
+    smtp_from_email: str = Field(default_factory=lambda: os.getenv("SMTP_FROM_EMAIL", ""))
+    smtp_from_name: str = Field(default_factory=lambda: os.getenv("SMTP_FROM_NAME", "Skill DNA Tech AI"))
+    smtp_use_tls: bool = Field(default_factory=lambda: os.getenv("SMTP_USE_TLS", "true").lower() in {"1", "true", "yes", "on"})
+    otp_expiry_minutes: int = Field(default_factory=lambda: int(os.getenv("OTP_EXPIRY_MINUTES", "5")))
+    otp_resend_cooldown_seconds: int = Field(default_factory=lambda: int(os.getenv("OTP_RESEND_COOLDOWN_SECONDS", "60")))
+    otp_max_attempts: int = Field(default_factory=lambda: int(os.getenv("OTP_MAX_ATTEMPTS", "5")))
     groq_api_key: str = Field(
         default_factory=lambda: os.getenv("GROQ_API_KEY", "")
     )

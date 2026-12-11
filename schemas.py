@@ -38,6 +38,9 @@ class VerifyEmailRequest(BaseModel):
     email: EmailStr = Field(..., description="Student email address")
     otp: str = Field(..., min_length=6, max_length=6, description="6-digit registration OTP")
 
+class ResendRegistrationOTPRequest(BaseModel):
+    email: EmailStr = Field(..., description="Student email address")
+
 class UserResponse(BaseModel):
     id: str
     name: str
@@ -73,6 +76,7 @@ class AdminLoginResponse(BaseModel):
 
 class AdminTokenResponse(BaseModel):
     access_token: str
+    refreshToken: Optional[str] = None
     token_type: str = "bearer"
     role: str = "admin"
     admin: AdminResponse

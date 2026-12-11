@@ -1,5 +1,3 @@
-import hashlib
-import random
 import logging
 from datetime import datetime, timedelta
 
@@ -19,12 +17,10 @@ from auth_handler import (
     get_current_admin
 )
 from email_handler import send_otp_email
+from otp_utils import issue_otp, consume_otp, invalidate_latest_otp
 
 router = APIRouter(prefix="/auth/admin", tags=["Admin Authentication"])
 logger = logging.getLogger(__name__)
-
-# Secure random generator for OTP
-sys_random = random.SystemRandom()
 
 @router.post("/login", response_model=AdminLoginResponse)
 async def admin_password_login(payload: AdminLoginRequest, request: Request):
@@ -38,7 +34,7 @@ async def admin_password_login(payload: AdminLoginRequest, request: Request):
 
     admin = await admins_collection.find_one({"email": email})
     if not admin:
-        admin = await users_collection.find_one({"email": email, "role": {"$in": ["MAIN_ADMIN", "ADMIN", "admin", "SUPER_ADMIN"]}})
+        admin = await users_collection.find_one({"email": email, "role": {"$in": ["MAIN_ADMIN", "ADMIN", "admin", "SUPER_ADMIN", "SUPPORT_TEAM"]}})
     
     password_hash = admin.get("hashed_password") or admin.get("password") if admin else None
     if not admin or not password_hash or not verify_password(payload.password, password_hash):
@@ -56,26 +52,21 @@ async def admin_password_login(payload: AdminLoginRequest, request: Request):
             detail="Incorrect admin credentials."
         )
 
-    # Credentials valid, generate OTP
-    otp = f"{sys_random.randint(100000, 999999)}"
-    logger.info(f"Generated secure Admin Login OTP for {email}")
-    otp_hash = hashlib.sha256(otp.encode("utf-8")).hexdigest()
-    expires_at = datetime.utcnow() + timedelta(minutes=10)
-
-    # Store OTP Log
-    otp_result = await otp_logs_collection.insert_one({
-        "email": email,
-        "otp_hash": otp_hash,
-        "purpose": "admin_login",
-        "expires_at": expires_at,
-        "verified": False,
-        "created_at": datetime.utcnow()
-    })
+    try:
+        otp = await issue_otp(
+            otp_logs_collection,
+            email=email,
+            purpose="admin_login",
+            ip_address=ip_address,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
 
     # Dispatch OTP email via Resend
     email_sent = await send_otp_email(to_email=email, otp=otp, purpose="admin_login")
     if not email_sent:
-        logger.error(f"Failed to dispatch admin login OTP email to {email}")
+        await invalidate_latest_otp(otp_logs_collection, email=email, purpose="admin_login", reason="delivery_failure")
+        logger.error("Admin login OTP email delivery failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to send admin verification code email. Please check your email configuration or contact support."
@@ -95,22 +86,10 @@ async def admin_otp_verify(payload: AdminVerifyOTPRequest, request: Request):
     Verify the sent OTP. If correct, issue final JWT token.
     """
     email = payload.email.lower()
-    otp = payload.otp
-    otp_hash = hashlib.sha256(otp.encode("utf-8")).hexdigest()
-    
     ip_address = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent")
 
-    # Search for valid unverified, unexpired OTP log
-    otp_log = await otp_logs_collection.find_one({
-        "email": email,
-        "otp_hash": otp_hash,
-        "purpose": "admin_login",
-        "verified": False,
-        "expires_at": {"$gt": datetime.utcnow()}
-    })
-
-    if not otp_log:
+    if not await consume_otp(otp_logs_collection, email=email, purpose="admin_login", otp=payload.otp):
         # Log failure
         await login_logs_collection.insert_one({
             "email": email,
@@ -136,12 +115,6 @@ async def admin_otp_verify(payload: AdminVerifyOTPRequest, request: Request):
             detail="Admin account not found."
         )
 
-    # Mark OTP as verified
-    await otp_logs_collection.update_one(
-        {"_id": otp_log["_id"]},
-        {"$set": {"verified": True}}
-    )
-
     admin_role = admin.get("role") or "ADMIN"
 
     # Generate Admin JWT with standard claims
@@ -153,6 +126,7 @@ async def admin_otp_verify(payload: AdminVerifyOTPRequest, request: Request):
         "name": admin.get("name") or admin.get("full_name") or email.split("@")[0]
     }
     access_token = create_access_token(data=token_data)
+    refresh_token = create_access_token(data={**token_data, "token_type": "refresh"}, expires_delta=timedelta(days=30))
 
     # Log login success
     await login_logs_collection.insert_one({
@@ -171,7 +145,7 @@ async def admin_otp_verify(payload: AdminVerifyOTPRequest, request: Request):
         created_at=admin.get("created_at") or datetime.utcnow()
     )
     logger.info(f"Admin verified successfully. JWT issued for {email} with role {admin_role}")
-    return AdminTokenResponse(access_token=access_token, admin=admin_response)
+    return AdminTokenResponse(access_token=access_token, refreshToken=refresh_token, admin=admin_response)
 
 @router.get("/me", response_model=AdminResponse)
 async def get_admin_me(current_admin: dict = Depends(get_current_admin)):
