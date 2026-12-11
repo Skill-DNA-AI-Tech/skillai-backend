@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import uuid
 from datetime import datetime
@@ -10,7 +11,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from academy_schemas import (
     AcademyAccessRequest, AcademyAnswerSubmission, AcademyContentCreate,
-    AcademyContentReview, AcademyCourseCreate, AcademyEvaluation,
+    AcademyContentReview, AcademyCourseCreate, AcademyCourseSuggestion,
+    AcademyCourseSuggestionRequest, AcademyEvaluation,
     AcademyProgressUpdate, validate_zip_bytes,
 )
 from auth_handler import get_current_admin, get_current_user
@@ -177,6 +179,44 @@ async def create_course(payload: AcademyCourseCreate, current_admin: dict = Depe
     now = datetime.utcnow(); doc = payload.model_dump(); doc.update({"status": "DRAFT", "created_by": current_admin.get("email") or sid(current_admin), "created_at": now, "updated_at": now, "video_status": "NOT_AVAILABLE"})
     result = await academy_courses_collection.insert_one(doc); doc["_id"] = result.inserted_id
     return clean(doc)
+
+
+@router.post("/admin/courses/suggestions", response_model=AcademyCourseSuggestion)
+async def suggest_course(payload: AcademyCourseSuggestionRequest, current_admin: dict = Depends(get_current_admin)):
+    key = getattr(settings, "groq_api_key", None) or os.getenv("GROQ_API_KEY")
+    if not key:
+        raise HTTPException(status_code=503, detail="AI suggestions are unavailable: GROQ_API_KEY is not configured")
+    prompt = (
+        "Create one original, copyright-safe Academy course suggestion as JSON. "
+        "Return only these keys: title, description, category, level, duration_days, "
+        "daily_hours, objectives, prerequisites. The description must be at least 20 characters. "
+        f"Topic: {payload.topic}. Category hint: {payload.category or 'choose the most accurate category'}. "
+        f"Level: {payload.level}. Duration: {payload.duration_days} days. "
+        f"Target audience: {payload.target_audience or 'learners at this level'}. "
+        "Use practical, specific learning objectives and realistic prerequisites."
+    )
+    try:
+        response = requests.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+            json={
+                "model": settings.groq_model,
+                "messages": [
+                    {"role": "system", "content": "Return only valid JSON matching the requested fields."},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.4,
+                "max_tokens": 2500,
+                "response_format": {"type": "json_object"},
+            },
+            timeout=45,
+        )
+        response.raise_for_status()
+        content = response.json()["choices"][0]["message"]["content"]
+        suggestion = AcademyCourseSuggestion.model_validate(json.loads(content))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI course suggestion failed validation: {exc}")
+    return suggestion
 
 
 @router.get("/admin/courses")

@@ -15,6 +15,25 @@ class AcademyCourseCreate(BaseModel):
     price: float = Field(0, ge=0)
     certificate_available: bool = False
 
+
+class AcademyCourseSuggestionRequest(BaseModel):
+    topic: str = Field(..., min_length=2, max_length=160)
+    category: Optional[str] = Field(None, max_length=80)
+    level: str = Field("BEGINNER", pattern="^(BEGINNER|INTERMEDIATE|ADVANCED)$")
+    duration_days: int = Field(30, ge=1, le=365)
+    target_audience: Optional[str] = Field(None, max_length=160)
+
+
+class AcademyCourseSuggestion(BaseModel):
+    title: str = Field(..., min_length=3, max_length=160)
+    description: str = Field(..., min_length=20, max_length=4000)
+    category: str = Field(..., min_length=2, max_length=80)
+    level: str = Field(..., pattern="^(BEGINNER|INTERMEDIATE|ADVANCED)$")
+    duration_days: int = Field(..., ge=1, le=365)
+    daily_hours: float = Field(..., ge=0.25, le=12)
+    objectives: List[str] = Field(default_factory=list, max_length=20)
+    prerequisites: List[str] = Field(default_factory=list, max_length=20)
+
 class AcademyContentCreate(BaseModel):
     course_id: str = Field(..., min_length=1)
     module_title: str = Field(..., min_length=2, max_length=160)
