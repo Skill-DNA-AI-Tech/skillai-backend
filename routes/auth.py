@@ -397,21 +397,38 @@ async def google_login(payload: GoogleLoginRequest, request: Request):
 async def forgot_password(payload: ForgotPasswordRequest, request: Request):
     """Issue a purpose-specific reset OTP without revealing whether an email exists."""
     email = payload.email.lower()
-    user = await users_collection.find_one({"email": email})
-    if user and str(user.get("role", "student")).upper() in {"STUDENT", "USER"}:
-        try:
-            otp = await issue_otp(
-                otp_logs_collection,
-                email=email,
-                purpose="reset_password",
-                ip_address=request.client.host if request.client else None,
-            )
-        except ValueError:
-            return MessageResponse(message="If an eligible account exists, a password reset code has been sent.")
-        if not await send_otp_email(to_email=email, otp=otp, purpose="reset_password"):
-            await invalidate_latest_otp(otp_logs_collection, email=email, purpose="reset_password", reason="delivery_failure")
-            logger.error("Password reset email delivery failed")
-    return MessageResponse(message="If an eligible account exists, a password reset code has been sent.")
+    generic_response = MessageResponse(message="If an eligible account exists, a password reset code has been sent.")
+    try:
+        user = await users_collection.find_one({"email": email})
+        if user and str(user.get("role", "student")).upper() in {"STUDENT", "USER"}:
+            try:
+                otp = await issue_otp(
+                    otp_logs_collection,
+                    email=email,
+                    purpose="reset_password",
+                    ip_address=request.client.host if request.client else None,
+                )
+            except ValueError:
+                return generic_response
+            try:
+                email_sent = await send_otp_email(to_email=email, otp=otp, purpose="reset_password")
+            except Exception:
+                email_sent = False
+                logger.exception("Password reset email transport raised an unexpected error")
+            if not email_sent:
+                try:
+                    await invalidate_latest_otp(
+                        otp_logs_collection,
+                        email=email,
+                        purpose="reset_password",
+                        reason="delivery_failure",
+                    )
+                except Exception:
+                    logger.exception("Password reset OTP cleanup failed after delivery failure")
+                logger.error("Password reset email delivery failed")
+    except Exception:
+        logger.exception("Password reset flow failed safely")
+    return generic_response
 
 @router.post("/reset-password", response_model=MessageResponse)
 async def reset_password(payload: ResetPasswordRequest):

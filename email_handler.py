@@ -44,8 +44,22 @@ def _send_smtp(to_email: str, subject: str, html_content: str, text_content: str
         return True, "sent"
     except smtplib.SMTPAuthenticationError:
         return False, "authentication_failed"
-    except (smtplib.SMTPException, OSError, TimeoutError):
-        return False, "transport_failed"
+    except smtplib.SMTPServerDisconnected:
+        return False, "server_disconnected"
+    except smtplib.SMTPConnectError:
+        return False, "connection_failed"
+    except smtplib.SMTPRecipientsRefused:
+        return False, "recipient_rejected"
+    except smtplib.SMTPSenderRefused:
+        return False, "sender_rejected"
+    except smtplib.SMTPDataError:
+        return False, "message_rejected"
+    except TimeoutError:
+        return False, "timeout"
+    except smtplib.SMTPException:
+        return False, "smtp_error"
+    except OSError:
+        return False, "network_error"
 
 
 def _send_email_sync(to_email: str, subject: str, html_content: str, text_content: str) -> bool:
