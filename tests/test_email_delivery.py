@@ -4,9 +4,9 @@ import email_handler
 from config import settings
 
 
-def configure_smtp(monkeypatch, *, use_tls=True, username="smtp-user", password="smtp-password"):
+def configure_smtp(monkeypatch, *, use_tls=True, username="smtp-user", password="smtp-password", port=587):
     monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
-    monkeypatch.setattr(settings, "smtp_port", 587)
+    monkeypatch.setattr(settings, "smtp_port", port)
     monkeypatch.setattr(settings, "smtp_username", username)
     monkeypatch.setattr(settings, "smtp_password", password)
     monkeypatch.setattr(settings, "smtp_from_email", "no-reply@example.com")
@@ -39,6 +39,19 @@ def test_smtp_delivery_can_disable_tls(monkeypatch):
     smtp_connection.send_message.assert_called_once()
 
 
+def test_smtp_delivery_uses_ssl_on_gmail_port_465(monkeypatch):
+    configure_smtp(monkeypatch, port=465)
+    smtp_connection = MagicMock()
+    smtp_ssl = MagicMock()
+    smtp_ssl.return_value.__enter__.return_value = smtp_connection
+    monkeypatch.setattr(email_handler.smtplib, "SMTP_SSL", smtp_ssl)
+
+    assert email_handler._send_email_sync("student@example.com", "Subject", "<p>HTML</p>", "Text") is True
+    smtp_ssl.assert_called_once_with("smtp.example.com", 465, timeout=15)
+    smtp_connection.starttls.assert_not_called()
+    smtp_connection.login.assert_called_once_with("smtp-user", "smtp-password")
+
+
 def test_smtp_authentication_failure_returns_false(monkeypatch):
     configure_smtp(monkeypatch)
     smtp_connection = MagicMock()
@@ -55,6 +68,13 @@ def test_smtp_unavailable_returns_false_without_silent_success(monkeypatch):
     monkeypatch.setattr(email_handler.smtplib, "SMTP", MagicMock(side_effect=OSError("connection refused")))
 
     assert email_handler._send_email_sync("student@example.com", "Subject", "<p>HTML</p>", "Text") is False
+
+
+def test_smtp_network_failure_category_includes_safe_exception_class(monkeypatch):
+    configure_smtp(monkeypatch)
+    monkeypatch.setattr(email_handler.smtplib, "SMTP", MagicMock(side_effect=ConnectionRefusedError("connection refused")))
+
+    assert email_handler._send_smtp("student@example.com", "Subject", "<p>HTML</p>", "Text")[1] == "network_error_ConnectionRefusedError"
 
 
 def test_smtp_missing_configuration_returns_false(monkeypatch):

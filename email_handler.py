@@ -33,9 +33,10 @@ def _send_smtp(to_email: str, subject: str, html_content: str, text_content: str
         message.set_content(text_content)
         message.add_alternative(html_content, subtype="html")
 
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
+        smtp_factory = smtplib.SMTP_SSL if settings.smtp_port == 465 else smtplib.SMTP
+        with smtp_factory(settings.smtp_host, settings.smtp_port, timeout=15) as smtp:
             smtp.ehlo()
-            if settings.smtp_use_tls:
+            if settings.smtp_use_tls and settings.smtp_port != 465:
                 smtp.starttls()
                 smtp.ehlo()
             if settings.smtp_username:
@@ -54,12 +55,12 @@ def _send_smtp(to_email: str, subject: str, html_content: str, text_content: str
         return False, "sender_rejected"
     except smtplib.SMTPDataError:
         return False, "message_rejected"
-    except TimeoutError:
-        return False, "timeout"
+    except TimeoutError as exc:
+        return False, f"timeout_{type(exc).__name__}"
     except smtplib.SMTPException:
         return False, "smtp_error"
-    except OSError:
-        return False, "network_error"
+    except OSError as exc:
+        return False, f"network_error_{type(exc).__name__}"
 
 
 def _send_email_sync(to_email: str, subject: str, html_content: str, text_content: str) -> bool:
