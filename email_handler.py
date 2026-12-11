@@ -3,6 +3,7 @@ import smtplib
 from email.message import EmailMessage
 from email.utils import formataddr
 
+import requests
 from fastapi.concurrency import run_in_threadpool
 
 from config import settings
@@ -63,12 +64,52 @@ def _send_smtp(to_email: str, subject: str, html_content: str, text_content: str
         return False, f"network_error_{type(exc).__name__}"
 
 
+def _send_gmail_relay(to_email: str, subject: str, html_content: str, text_content: str) -> tuple[bool, str]:
+    if not settings.gmail_relay_url or not settings.gmail_relay_secret:
+        return False, "relay_not_configured"
+    payload = {
+        "secret": settings.gmail_relay_secret,
+        "to": to_email,
+        "subject": subject,
+        "text": text_content,
+        "html": html_content,
+        "from_name": settings.smtp_from_name,
+    }
+    try:
+        response = requests.post(
+            settings.gmail_relay_url,
+            json=payload,
+            headers={"Content-Type": "application/json"},
+            timeout=settings.gmail_relay_timeout_seconds,
+        )
+        if response.status_code == 401 or response.status_code == 403:
+            return False, "relay_authentication_failed"
+        if 400 <= response.status_code < 500:
+            return False, f"relay_client_error_{response.status_code}"
+        if response.status_code >= 500:
+            return False, f"relay_server_error_{response.status_code}"
+        try:
+            result = response.json()
+        except ValueError:
+            return False, "relay_invalid_response"
+        return (True, "sent") if result.get("ok") is True else (False, "relay_rejected")
+    except requests.Timeout:
+        return False, "relay_timeout"
+    except requests.RequestException as exc:
+        return False, f"relay_network_error_{type(exc).__name__}"
+
+
 def _send_email_sync(to_email: str, subject: str, html_content: str, text_content: str) -> bool:
-    sent, category = _send_smtp(to_email, subject, html_content, text_content)
+    if settings.gmail_relay_url or settings.gmail_relay_secret:
+        sent, category = _send_gmail_relay(to_email, subject, html_content, text_content)
+        provider = "gmail_relay"
+    else:
+        sent, category = _send_smtp(to_email, subject, html_content, text_content)
+        provider = "smtp"
     if sent:
-        logger.info("OTP email delivered provider=smtp")
+        logger.info("OTP email delivered provider=%s", provider)
         return True
-    logger.error("OTP email delivery failed provider=smtp category=%s", category)
+    logger.error("OTP email delivery failed provider=%s category=%s", provider, category)
     return False
 
 

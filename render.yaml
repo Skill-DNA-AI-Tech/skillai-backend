@@ -32,6 +32,12 @@ services:
         sync: false
       - key: SMTP_FROM_NAME
         value: Skill DNA Tech AI
+      - key: GMAIL_RELAY_URL
+        sync: false
+      - key: GMAIL_RELAY_SECRET
+        sync: false
+      - key: GMAIL_RELAY_TIMEOUT_SECONDS
+        value: "15"
       - key: OTP_EXPIRY_MINUTES
         value: "5"
       - key: OTP_RESEND_COOLDOWN_SECONDS

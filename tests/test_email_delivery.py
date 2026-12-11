@@ -85,3 +85,29 @@ def test_smtp_missing_configuration_returns_false(monkeypatch):
 
     assert email_handler._send_email_sync("student@example.com", "Subject", "<p>HTML</p>", "Text") is False
     smtp.assert_not_called()
+
+
+def test_gmail_relay_delivery_uses_https_when_configured(monkeypatch):
+    monkeypatch.setattr(settings, "gmail_relay_url", "https://script.google.com/macros/s/test/exec")
+    monkeypatch.setattr(settings, "gmail_relay_secret", "relay-secret")
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"ok": True}
+    post = MagicMock(return_value=response)
+    monkeypatch.setattr(email_handler.requests, "post", post)
+
+    assert email_handler._send_email_sync("student@example.com", "Subject", "<p>HTML</p>", "Text") is True
+    post.assert_called_once()
+    assert post.call_args.kwargs["json"]["secret"] == "relay-secret"
+    assert post.call_args.kwargs["json"]["to"] == "student@example.com"
+
+
+def test_gmail_relay_authentication_failure_is_safe(monkeypatch):
+    monkeypatch.setattr(settings, "gmail_relay_url", "https://script.google.com/macros/s/test/exec")
+    monkeypatch.setattr(settings, "gmail_relay_secret", "relay-secret")
+    response = MagicMock(status_code=401)
+    monkeypatch.setattr(email_handler.requests, "post", MagicMock(return_value=response))
+
+    assert email_handler._send_gmail_relay("student@example.com", "Subject", "<p>HTML</p>", "Text") == (
+        False,
+        "relay_authentication_failed",
+    )
