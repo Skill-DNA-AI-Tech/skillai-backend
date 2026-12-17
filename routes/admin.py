@@ -16,11 +16,42 @@ from auth_handler import (
     create_access_token,
     get_current_admin
 )
+from config import settings
 from email_handler import send_otp_email
 from otp_utils import issue_otp, consume_otp, invalidate_latest_otp
 
 router = APIRouter(prefix="/auth/admin", tags=["Admin Authentication"])
 logger = logging.getLogger(__name__)
+
+async def _issue_admin_tokens(admin: dict, email: str, ip_address: str | None, user_agent: str | None) -> AdminTokenResponse:
+    admin_role = admin.get("role") or "ADMIN"
+    token_data = {
+        "sub": email,
+        "id": str(admin["_id"]),
+        "email": email,
+        "role": str(admin_role).strip().upper(),
+        "name": admin.get("name") or admin.get("full_name") or email.split("@")[0]
+    }
+    access_token = create_access_token(data=token_data)
+    refresh_token = create_access_token(data={**token_data, "token_type": "refresh"}, expires_delta=timedelta(days=30))
+
+    await login_logs_collection.insert_one({
+        "email": email,
+        "role": admin_role,
+        "ip_address": ip_address,
+        "user_agent": user_agent,
+        "status": "success",
+        "created_at": datetime.utcnow()
+    })
+
+    admin_response = AdminResponse(
+        id=str(admin["_id"]),
+        email=admin["email"],
+        role=admin_role,
+        created_at=admin.get("created_at") or datetime.utcnow()
+    )
+    logger.info("Admin verified successfully. JWT issued for %s with role %s", email, admin_role)
+    return AdminTokenResponse(access_token=access_token, refreshToken=refresh_token, admin=admin_response)
 
 @router.post("/login", response_model=AdminLoginResponse)
 async def admin_password_login(payload: AdminLoginRequest, request: Request):
@@ -50,6 +81,18 @@ async def admin_password_login(payload: AdminLoginRequest, request: Request):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect admin credentials."
+        )
+
+    if not settings.admin_login_require_otp:
+        token_response = await _issue_admin_tokens(admin, email, ip_address, user_agent)
+        logger.warning("Admin OTP bypass is enabled for testing; direct admin login issued for %s", email)
+        return AdminLoginResponse(
+            message="Credentials verified. Direct admin login is enabled for testing.",
+            requires_otp=False,
+            email=email,
+            access_token=token_response.access_token,
+            refreshToken=token_response.refreshToken,
+            admin=token_response.admin,
         )
 
     try:
@@ -115,37 +158,7 @@ async def admin_otp_verify(payload: AdminVerifyOTPRequest, request: Request):
             detail="Admin account not found."
         )
 
-    admin_role = admin.get("role") or "ADMIN"
-
-    # Generate Admin JWT with standard claims
-    token_data = {
-        "sub": email,
-        "id": str(admin["_id"]),
-        "email": email,
-        "role": str(admin_role).strip().upper(),
-        "name": admin.get("name") or admin.get("full_name") or email.split("@")[0]
-    }
-    access_token = create_access_token(data=token_data)
-    refresh_token = create_access_token(data={**token_data, "token_type": "refresh"}, expires_delta=timedelta(days=30))
-
-    # Log login success
-    await login_logs_collection.insert_one({
-        "email": email,
-        "role": admin_role,
-        "ip_address": ip_address,
-        "user_agent": user_agent,
-        "status": "success",
-        "created_at": datetime.utcnow()
-    })
-
-    admin_response = AdminResponse(
-        id=str(admin["_id"]),
-        email=admin["email"],
-        role=admin_role,
-        created_at=admin.get("created_at") or datetime.utcnow()
-    )
-    logger.info(f"Admin verified successfully. JWT issued for {email} with role {admin_role}")
-    return AdminTokenResponse(access_token=access_token, refreshToken=refresh_token, admin=admin_response)
+    return await _issue_admin_tokens(admin, email, ip_address, user_agent)
 
 @router.get("/me", response_model=AdminResponse)
 async def get_admin_me(current_admin: dict = Depends(get_current_admin)):

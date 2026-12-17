@@ -73,6 +73,9 @@ class AdminLoginResponse(BaseModel):
     message: str
     requires_otp: bool
     email: EmailStr
+    access_token: Optional[str] = None
+    refreshToken: Optional[str] = None
+    admin: Optional[AdminResponse] = None
 
 class AdminTokenResponse(BaseModel):
     access_token: str
