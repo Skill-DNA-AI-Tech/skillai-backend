@@ -106,8 +106,9 @@ class Settings(BaseSettings):
     gmail_relay_url: str = Field(default_factory=lambda: os.getenv("GMAIL_RELAY_URL", ""))
     gmail_relay_secret: str = Field(default_factory=lambda: os.getenv("GMAIL_RELAY_SECRET", ""))
     gmail_relay_timeout_seconds: int = Field(default_factory=lambda: int(os.getenv("GMAIL_RELAY_TIMEOUT_SECONDS", "15")))
-    # Temporary testing mode: set ADMIN_LOGIN_REQUIRE_OTP=true before production use.
-    admin_login_require_otp: bool = Field(default_factory=lambda: os.getenv("ADMIN_LOGIN_REQUIRE_OTP", "false").lower() in {"1", "true", "yes", "on"})
+    # Temporary testing mode: OTP is intentionally disabled. Restore this to an
+    # environment-controlled true default before production use.
+    admin_login_require_otp: bool = False
     otp_expiry_minutes: int = Field(default_factory=lambda: int(os.getenv("OTP_EXPIRY_MINUTES", "5")))
     otp_resend_cooldown_seconds: int = Field(default_factory=lambda: int(os.getenv("OTP_RESEND_COOLDOWN_SECONDS", "60")))
     otp_max_attempts: int = Field(default_factory=lambda: int(os.getenv("OTP_MAX_ATTEMPTS", "5")))
