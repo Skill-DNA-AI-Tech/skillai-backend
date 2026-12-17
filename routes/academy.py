@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from academy_schemas import (
     AcademyAccessRequest, AcademyAnswerSubmission, AcademyContentCreate,
-    AcademyContentReview, AcademyCourseCreate, AcademyCourseSuggestion,
+    AcademyContentReview, AcademyContentUpdate, AcademyCourseCreate, AcademyCourseSuggestion,
     AcademyCourseSuggestionRequest, AcademyEvaluation,
     AcademyProgressUpdate, validate_zip_bytes,
 )
@@ -238,6 +238,24 @@ async def create_content(payload: AcademyContentCreate, current_admin: dict = De
     now = datetime.utcnow(); doc = payload.model_dump(); doc.update({"status": "AI_GENERATED" if payload.status == "AI_GENERATED" else "DRAFT", "created_by": current_admin.get("email") or sid(current_admin), "updated_at": now, "created_at": now, "revision": 1, "video_status": "NOT_AVAILABLE"})
     result = await academy_learning_points_collection.insert_one(doc); doc["_id"] = result.inserted_id
     return clean(doc)
+
+
+@router.put("/admin/content/{lesson_id}")
+async def update_content(lesson_id: str, payload: AcademyContentUpdate, current_admin: dict = Depends(get_current_admin)):
+    lesson = await academy_learning_points_collection.find_one({"_id": oid(lesson_id)})
+    if not lesson:
+        raise HTTPException(status_code=404, detail="Learning point not found")
+    update = {key: value for key, value in payload.model_dump(exclude_unset=True).items() if value is not None}
+    if not update:
+        raise HTTPException(status_code=422, detail="Add note content or another field before saving")
+    update.update({"updated_at": datetime.utcnow(), "updated_by": current_admin.get("email") or sid(current_admin)})
+    result = await academy_learning_points_collection.update_one(
+        {"_id": lesson["_id"]},
+        {"$set": update, "$inc": {"revision": 1}},
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Learning point not found")
+    return clean(await academy_learning_points_collection.find_one({"_id": lesson["_id"]}))
 
 
 @router.post("/admin/content/{lesson_id}/generate")

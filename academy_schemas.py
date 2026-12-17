@@ -52,6 +52,25 @@ class AcademyContentCreate(BaseModel):
             raise ValueError("Unsupported content status")
         return value
 
+
+class AcademyContentUpdate(BaseModel):
+    module_title: Optional[str] = Field(None, min_length=2, max_length=160)
+    topic_title: Optional[str] = Field(None, min_length=2, max_length=160)
+    subtopic_title: Optional[str] = Field(None, max_length=160)
+    title: Optional[str] = Field(None, min_length=2, max_length=200)
+    notes: Optional[Dict[str, Any]] = None
+    examples: Optional[List[Dict[str, Any]]] = Field(None, max_length=30)
+    questions: Optional[List[Dict[str, Any]]] = Field(None, max_length=50)
+    status: Optional[str] = None
+
+    @field_validator("status")
+    @classmethod
+    def valid_update_status(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None and value not in CONTENT_STATUSES:
+            raise ValueError("Unsupported content status")
+        return value
+
+
 class AcademyContentReview(BaseModel):
     status: str
     reviewer_notes: Optional[str] = Field(None, max_length=2000)
